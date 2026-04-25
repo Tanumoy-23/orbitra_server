@@ -1,0 +1,107 @@
+version: "1.0"
+kind: NodeMonitoringSpec
+description: >
+  Specification for node-level monitoring. Tracks capacity, allocatable
+  resources, runtime utilization, and the set of pods scheduled on each node.
+
+metadata:
+  sources:
+    - kubernetes   # capacity, allocatable, conditions, pod list
+    - prometheus   # runtime CPU/memory utilization
+
+# ─── Capacity (from Kubernetes API) ──────────────────────────────────────────
+capacity:
+  - name: capacity_cpu_millicores
+    type: gauge
+    unit: millicores
+    description: "Total CPU capacity of the node"
+    source: kubernetes
+    path: "status.capacity.cpu"
+
+  - name: capacity_memory_bytes
+    type: gauge
+    unit: bytes
+    description: "Total memory capacity of the node"
+    source: kubernetes
+    path: "status.capacity.memory"
+
+  - name: allocatable_cpu_millicores
+    type: gauge
+    unit: millicores
+    description: "CPU allocatable to pods (excludes OS/kubelet overhead)"
+    source: kubernetes
+    path: "status.allocatable.cpu"
+
+  - name: allocatable_memory_bytes
+    type: gauge
+    unit: bytes
+    description: "Memory allocatable to pods"
+    source: kubernetes
+    path: "status.allocatable.memory"
+
+# ─── Runtime utilization (from Prometheus) ───────────────────────────────────
+utilization:
+  - name: cpu_utilization_percent
+    type: gauge
+    unit: percent
+    description: "Node CPU utilization percent (all cores combined)"
+    source: prometheus
+    query_template: >
+      round(
+        (1 - avg by (instance) (
+          rate(node_cpu_seconds_total{mode="idle", instance=~"{node}.*"}[5m])
+        )) * 100
+      , 0.01)
+
+  - name: memory_utilization_percent
+    type: gauge
+    unit: percent
+    description: "Node memory utilization percent"
+    source: prometheus
+    query_template: >
+      round(
+        (1 - node_memory_MemAvailable_bytes{instance=~"{node}.*"} /
+        node_memory_MemTotal_bytes{instance=~"{node}.*"}) * 100
+      , 0.01)
+
+  - name: cpu_used_millicores
+    type: gauge
+    unit: millicores
+    description: "Total CPU usage across all pods on this node"
+    source: prometheus
+    query_template: >
+      sum by (node) (
+        rate(container_cpu_usage_seconds_total{
+          node="{node}", container!="POD", container!=""
+        }[5m])
+      ) * 1000
+
+  - name: memory_used_bytes
+    type: gauge
+    unit: bytes
+    description: "Total memory usage across all pods on this node"
+    source: prometheus
+    query_template: >
+      sum by (node) (
+        container_memory_working_set_bytes{
+          node="{node}", container!="POD", container!=""
+        }
+      )
+
+# ─── Pod list ────────────────────────────────────────────────────────────────
+pods:
+  description: "All pods scheduled on this node"
+  source: kubernetes
+  include_metrics: true   # also collect per-pod metrics via pod_spec
+  pod_spec_ref: "pod_spec.yaml"
+
+# ─── Node health conditions ───────────────────────────────────────────────────
+conditions:
+  source: kubernetes
+  path: "status.conditions"
+  watch:
+    - Ready
+    - MemoryPressure
+    - DiskPressure
+    - PIDPressure
+    - NetworkUnavailable

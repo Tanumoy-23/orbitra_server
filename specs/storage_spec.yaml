@@ -1,0 +1,80 @@
+version: "1.0"
+kind: StorageMonitoringSpec
+description: >
+  Specification for shared EFS/NFS storage monitoring. Tracks total capacity,
+  used space, and per-tenant consumption percentage for volumes shared across
+  namespace boundaries.
+
+storage_types:
+  - type: EFS
+    description: "Amazon Elastic File System (NFS v4)"
+    filesystem_types: ["nfs4", "efs"]
+    metrics_source: prometheus
+
+  - type: NFS
+    description: "Generic Network File System"
+    filesystem_types: ["nfs", "nfs3"]
+    metrics_source: prometheus
+
+# ─── Per-PVC metrics (from Prometheus / kubelet) ──────────────────────────────
+pvc_metrics:
+  - name: capacity_bytes
+    type: gauge
+    unit: bytes
+    description: "Total capacity of the PersistentVolume"
+    source: prometheus
+    query_template: >
+      kubelet_volume_stats_capacity_bytes{
+        namespace="{namespace}",
+        persistentvolumeclaim="{pvc}"
+      }
+
+  - name: used_bytes
+    type: gauge
+    unit: bytes
+    description: "Bytes currently used on the volume"
+    source: prometheus
+    query_template: >
+      kubelet_volume_stats_used_bytes{
+        namespace="{namespace}",
+        persistentvolumeclaim="{pvc}"
+      }
+
+  - name: available_bytes
+    type: gauge
+    unit: bytes
+    description: "Bytes available on the volume"
+    source: prometheus
+    query_template: >
+      kubelet_volume_stats_available_bytes{
+        namespace="{namespace}",
+        persistentvolumeclaim="{pvc}"
+      }
+
+  - name: utilization_percent
+    type: gauge
+    unit: percent
+    description: "Storage utilization as percentage of capacity"
+    derived: true
+    formula: "(used_bytes / capacity_bytes) * 100"
+
+# ─── Per-tenant aggregation ───────────────────────────────────────────────────
+tenant_breakdown:
+  description: "Rolled-up storage stats per namespace/tenant"
+  group_by: namespace
+  aggregations:
+    - name: total_used_bytes
+      aggregate: sum
+      from: pvc_metrics.used_bytes
+
+    - name: total_capacity_bytes
+      aggregate: sum
+      from: pvc_metrics.capacity_bytes
+
+    - name: total_utilization_percent
+      derived: true
+      formula: "(total_used_bytes / total_capacity_bytes) * 100"
+
+  include_pvc_list: true
+  include_pv_details: true
+  filter_by_storage_class: []   # empty = all; set e.g. ["efs-sc", "nfs-sc"]

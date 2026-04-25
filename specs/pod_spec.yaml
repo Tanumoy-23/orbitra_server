@@ -1,0 +1,137 @@
+version: "1.0"
+kind: PodMonitoringSpec
+description: >
+  Specification for pod-level monitoring. Each pod is observed for resource
+  configuration (requests/limits) and runtime utilization. Live log streaming
+  is supported per container.
+
+metadata:
+  sources:
+    - kubernetes   # for resource limits, replica count, status
+    - prometheus   # for runtime utilization metrics
+    - opensearch   # for log streaming
+
+# ─── Resource configuration (from Kubernetes API) ────────────────────────────
+resource_limits:
+  - name: cpu_request_millicores
+    type: gauge
+    unit: millicores
+    description: "Sum of CPU requests across all containers"
+    source: kubernetes
+    path: "spec.containers[*].resources.requests.cpu"
+
+  - name: cpu_limit_millicores
+    type: gauge
+    unit: millicores
+    description: "Sum of CPU limits across all containers"
+    source: kubernetes
+    path: "spec.containers[*].resources.limits.cpu"
+
+  - name: memory_request_bytes
+    type: gauge
+    unit: bytes
+    description: "Sum of memory requests across all containers"
+    source: kubernetes
+    path: "spec.containers[*].resources.requests.memory"
+
+  - name: memory_limit_bytes
+    type: gauge
+    unit: bytes
+    description: "Sum of memory limits across all containers"
+    source: kubernetes
+    path: "spec.containers[*].resources.limits.memory"
+
+# ─── Runtime utilization (from Prometheus) ───────────────────────────────────
+utilization:
+  - name: cpu_utilization_percent
+    type: gauge
+    unit: percent
+    description: "CPU utilization as percentage of limit"
+    source: prometheus
+    query_template: >
+      round(
+        sum by (pod, namespace) (
+          rate(container_cpu_usage_seconds_total{
+            namespace="{namespace}", pod="{pod}", container!="POD", container!=""
+          }[5m])
+        ) * 1000 /
+        sum by (pod, namespace) (
+          kube_pod_container_resource_limits{
+            namespace="{namespace}", pod="{pod}", resource="cpu"
+          }
+        ) * 1000 * 100
+      , 0.01)
+
+  - name: memory_utilization_percent
+    type: gauge
+    unit: percent
+    description: "Memory utilization as percentage of limit"
+    source: prometheus
+    query_template: >
+      round(
+        sum by (pod, namespace) (
+          container_memory_working_set_bytes{
+            namespace="{namespace}", pod="{pod}", container!="POD", container!=""
+          }
+        ) /
+        sum by (pod, namespace) (
+          kube_pod_container_resource_limits{
+            namespace="{namespace}", pod="{pod}", resource="memory"
+          }
+        ) * 100
+      , 0.01)
+
+  - name: cpu_used_millicores
+    type: gauge
+    unit: millicores
+    description: "Actual CPU usage in millicores"
+    source: prometheus
+    query_template: >
+      sum by (pod, namespace) (
+        rate(container_cpu_usage_seconds_total{
+          namespace="{namespace}", pod="{pod}", container!="POD", container!=""
+        }[5m])
+      ) * 1000
+
+  - name: memory_used_bytes
+    type: gauge
+    unit: bytes
+    description: "Actual memory usage in bytes"
+    source: prometheus
+    query_template: >
+      sum by (pod, namespace) (
+        container_memory_working_set_bytes{
+          namespace="{namespace}", pod="{pod}", container!="POD", container!=""
+        }
+      )
+
+# ─── Replica tracking ────────────────────────────────────────────────────────
+replicas:
+  description: "Number of running pod replicas for the owning workload"
+  source: kubernetes
+  owner_kinds:
+    - Deployment
+    - StatefulSet
+    - DaemonSet
+    - ReplicaSet
+  fields:
+    - replica_count         # desired replicas
+    - ready_replica_count   # ready replicas
+
+# ─── Log streaming ────────────────────────────────────────────────────────────
+logs:
+  enabled: true
+  source: opensearch
+  index_pattern: "logs-{cluster}-{namespace}-*"
+  stream: true
+  default_tail_lines: 100
+  required_fields:
+    - "@timestamp"
+    - "log"
+    - "kubernetes.pod_name"
+    - "kubernetes.namespace_name"
+    - "kubernetes.container_name"
+  optional_fields:
+    - "log_level"
+    - "trace_id"
+    - "span_id"

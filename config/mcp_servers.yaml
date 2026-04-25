@@ -1,0 +1,57 @@
+# ─── MCP Server Configuration ────────────────────────────────────────────────
+# Each backend can be reached via an MCP server or a direct API.
+# Set fallback_to_direct_api: true so the platform degrades gracefully when
+# an MCP server is unavailable.
+#
+# Supported transports: stdio | sse
+
+mcp_servers:
+  # ── Kubernetes MCP ──────────────────────────────────────────────────────────
+  # Wraps kubectl / the K8s API. Provides list_pods, list_nodes, get_pod, etc.
+  kubernetes:
+    enabled: true
+    transport: "stdio"
+    command: "kubectl-mcp-server"   # must be on PATH
+    args: []
+    env: {}
+    fallback_to_direct_api: true   # use kubernetes Python client as fallback
+
+  # ── Prometheus MCP ──────────────────────────────────────────────────────────
+  # Exposes instant_query, range_query tools.
+  prometheus:
+    enabled: true
+    transport: "sse"
+    url: "${PROMETHEUS_MCP_URL}"   # e.g. http://prometheus-mcp-server:8080/sse
+    fallback_to_direct_api: true   # use prometheus HTTP API as fallback
+
+  # ── OpenSearch MCP ───────────────────────────────────────────────────────────
+  # Exposes search, get_index, scroll tools.
+  opensearch:
+    enabled: true
+    transport: "stdio"
+    command: "opensearch-mcp-server"
+    args:
+      - "--host"
+      - "${OPENSEARCH_URL}"
+      - "--username"
+      - "${OPENSEARCH_USERNAME}"
+      - "--password"
+      - "${OPENSEARCH_PASSWORD}"
+    env: {}
+    fallback_to_direct_api: true
+
+# ─── Direct API credentials (used when MCP is disabled or unavailable) ────────
+opensearch_direct:
+  url: "${OPENSEARCH_URL}"           # e.g. https://opensearch:9200
+  username: "${OPENSEARCH_USERNAME}"
+  password: "${OPENSEARCH_PASSWORD}"
+  verify_ssl: false
+  index_patterns:
+    logs: "logs-*"
+    metrics: "metrics-*"
+
+prometheus_direct:
+  # Per-cluster Prometheus URLs are defined in clusters.yaml.
+  # This section holds shared/global Prometheus settings.
+  default_timeout_seconds: 30
+  default_step: "60s"

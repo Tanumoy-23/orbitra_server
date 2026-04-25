@@ -1,0 +1,71 @@
+version: "1.0"
+kind: ClusterMonitoringSpec
+description: >
+  Specification for cluster-level monitoring. A cluster contains multiple
+  tenants (namespaces) and nodes. This spec aggregates across both dimensions.
+
+metadata:
+  sources:
+    - kubernetes
+    - prometheus
+
+# ─── Tenant discovery ────────────────────────────────────────────────────────
+tenants:
+  spec_ref: "tenant_spec.yaml"
+  discovery:
+    method: namespace_list
+    exclude_namespaces:
+      - kube-system
+      - kube-public
+      - kube-node-lease
+      - monitoring
+      - logging
+      - observability
+      - cert-manager
+      - ingress-nginx
+      - default
+  # If tenant_namespaces is set in clusters.yaml, that list takes precedence
+  # over auto-discovery.
+
+# ─── Node monitoring ─────────────────────────────────────────────────────────
+nodes:
+  spec_ref: "node_spec.yaml"
+  include_all: true
+  sort_by: name
+
+# ─── Cluster-level summary metrics ───────────────────────────────────────────
+summary:
+  - name: tenant_count
+    description: "Number of monitored namespaces"
+    derive_from: tenants
+
+  - name: node_count
+    description: "Total number of nodes"
+    derive_from: nodes
+
+  - name: total_pod_count
+    description: "Total pods across all tenants"
+    derive_from: tenants.aggregations.pod_count
+    aggregate: sum
+
+  - name: total_running_pod_count
+    description: "Total running pods across all tenants"
+    derive_from: tenants.aggregations.running_pod_count
+    aggregate: sum
+
+  - name: cluster_cpu_utilization_percent
+    description: "Cluster-wide CPU utilization"
+    source: prometheus
+    query_template: >
+      round(
+        (1 - avg(rate(node_cpu_seconds_total{mode="idle"}[5m]))) * 100
+      , 0.01)
+
+  - name: cluster_memory_utilization_percent
+    description: "Cluster-wide memory utilization"
+    source: prometheus
+    query_template: >
+      round(
+        (1 - sum(node_memory_MemAvailable_bytes) /
+        sum(node_memory_MemTotal_bytes)) * 100
+      , 0.01)

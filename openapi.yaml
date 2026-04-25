@@ -1,0 +1,645 @@
+openapi: "3.0.3"
+
+info:
+  title: Observability Platform
+  version: "1.0.0"
+  description: |
+    Spec-driven multi-cluster Kubernetes observability API.
+
+    Monitors **pods**, **nodes**, **tenants** (namespaces), and **EFS/NFS storage**
+    across multiple ainext Kubernetes clusters.
+
+    ### Key concepts
+    - One **tenant** = one Kubernetes namespace
+    - One **cluster** = one ainext Kubernetes cluster registered in `clusters.yaml`
+    - All metrics are pulled from Kubernetes API (structure) and Prometheus (utilization)
+    - Logs are retrieved from OpenSearch (FluentBit → Data Prepper → OpenSearch)
+    - Log streaming uses **Server-Sent Events** (SSE) — connect with `EventSource` in the browser
+
+    ### Mock mode
+    Start the server with `mock_mode: true` in `config/config.yaml` to get realistic
+    sample data with no real infrastructure required.
+
+servers:
+  - url: http://localhost:8000
+    description: Local development
+
+tags:
+  - name: Health
+    description: Liveness and readiness checks
+  - name: Clusters
+    description: Cluster-level overview and full snapshot
+  - name: Tenants
+    description: Per-namespace (tenant) metrics and pod aggregations
+  - name: Pods
+    description: Pod detail — CPU/memory limits, utilization, replica count
+  - name: Nodes
+    description: Node capacity, utilization, health conditions, and pod list
+  - name: Storage
+    description: EFS/NFS PVC usage per tenant with utilization percentage
+  - name: Logs
+    description: Pod log retrieval (batch) and live SSE streaming
+
+# ─── Paths ────────────────────────────────────────────────────────────────────
+
+paths:
+
+  /:
+    get:
+      tags: [Health]
+      summary: Service info
+      operationId: root
+      responses:
+        "200":
+          description: Service information
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  service:    { type: string, example: "Observability Platform" }
+                  version:    { type: string, example: "1.0.0" }
+                  mock_mode:  { type: boolean, example: true }
+                  docs:       { type: string, example: "/docs" }
+                  openapi_yaml: { type: string, example: "/openapi.yaml" }
+
+  /health:
+    get:
+      tags: [Health]
+      summary: Liveness check
+      operationId: health
+      responses:
+        "200":
+          description: API is up
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:     { type: string, example: "ok" }
+                  mock_mode:  { type: boolean, example: true }
+
+  # ── Clusters ──────────────────────────────────────────────────────────────
+
+  /clusters:
+    get:
+      tags: [Clusters]
+      summary: List registered clusters
+      operationId: listClusters
+      description: Returns the names of all clusters registered in `clusters.yaml`.
+      responses:
+        "200":
+          description: List of cluster names
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { type: string }
+              example: ["ainext-cluster1", "ainext-cluster2"]
+
+  /clusters/{cluster}:
+    get:
+      tags: [Clusters]
+      summary: Full cluster snapshot
+      operationId: getCluster
+      description: |
+        Returns a complete snapshot of the cluster including:
+        - All tenants with pods and resource usage
+        - All nodes with metrics
+        - Cluster-level CPU/memory utilization summary
+      parameters:
+        - $ref: "#/components/parameters/cluster"
+      responses:
+        "200":
+          description: Full cluster detail
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClusterInfo" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  # ── Tenants ───────────────────────────────────────────────────────────────
+
+  /clusters/{cluster}/tenants:
+    get:
+      tags: [Tenants]
+      summary: List tenant namespaces
+      operationId: listTenants
+      parameters:
+        - $ref: "#/components/parameters/cluster"
+      responses:
+        "200":
+          description: Namespace names recognised as tenants in this cluster
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { type: string }
+              example: ["tenant-alpha", "tenant-beta", "tenant-gamma"]
+
+  /clusters/{cluster}/tenants/{namespace}:
+    get:
+      tags: [Tenants]
+      summary: Tenant detail
+      operationId: getTenant
+      description: |
+        Returns a complete view of one tenant (namespace):
+        - All pods with CPU/memory requests, limits, and real-time utilization
+        - Replica counts per workload
+        - Aggregated resource totals across the namespace
+        - EFS/NFS storage breakdown
+      parameters:
+        - $ref: "#/components/parameters/cluster"
+        - $ref: "#/components/parameters/namespace"
+      responses:
+        "200":
+          description: Tenant detail with pods and storage
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantInfo" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  # ── Pods ──────────────────────────────────────────────────────────────────
+
+  /clusters/{cluster}/pods:
+    get:
+      tags: [Pods]
+      summary: All pods in the cluster
+      operationId: listAllPods
+      description: Returns every pod across all namespaces with CPU/memory metrics.
+      parameters:
+        - $ref: "#/components/parameters/cluster"
+      responses:
+        "200":
+          description: List of pods
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/PodInfo" }
+
+  /clusters/{cluster}/tenants/{namespace}/pods:
+    get:
+      tags: [Pods]
+      summary: Pods in a tenant namespace
+      operationId: listTenantPods
+      parameters:
+        - $ref: "#/components/parameters/cluster"
+        - $ref: "#/components/parameters/namespace"
+      responses:
+        "200":
+          description: Pods in the namespace
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/PodInfo" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /clusters/{cluster}/tenants/{namespace}/pods/{pod}:
+    get:
+      tags: [Pods]
+      summary: Single pod detail
+      operationId: getPod
+      description: |
+        Returns one pod with:
+        - Per-container CPU/memory requests and limits
+        - Real-time utilization from Prometheus
+        - Owner workload replica count
+      parameters:
+        - $ref: "#/components/parameters/cluster"
+        - $ref: "#/components/parameters/namespace"
+        - $ref: "#/components/parameters/pod"
+      responses:
+        "200":
+          description: Pod detail
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PodInfo" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  # ── Nodes ─────────────────────────────────────────────────────────────────
+
+  /clusters/{cluster}/nodes:
+    get:
+      tags: [Nodes]
+      summary: All nodes with metrics
+      operationId: listNodes
+      description: |
+        Returns all nodes with:
+        - Capacity and allocatable CPU/memory
+        - Real-time CPU/memory utilization
+        - List of pods scheduled on each node
+        - Health conditions (Ready, MemoryPressure, DiskPressure, etc.)
+      parameters:
+        - $ref: "#/components/parameters/cluster"
+      responses:
+        "200":
+          description: List of nodes
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/NodeInfo" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /clusters/{cluster}/nodes/{node}:
+    get:
+      tags: [Nodes]
+      summary: Single node detail
+      operationId: getNode
+      parameters:
+        - $ref: "#/components/parameters/cluster"
+        - name: node
+          in: path
+          required: true
+          schema: { type: string }
+          example: node-01
+      responses:
+        "200":
+          description: Node detail with pod list
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NodeInfo" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  # ── Storage ───────────────────────────────────────────────────────────────
+
+  /clusters/{cluster}/storage:
+    get:
+      tags: [Storage]
+      summary: EFS/NFS usage for all tenants
+      operationId: listStorage
+      description: |
+        Per-tenant storage breakdown. Each entry shows:
+        - PVC list with capacity, used bytes, utilization %
+        - Tenant-level totals
+        - Storage type (EFS / NFS / Other)
+      parameters:
+        - $ref: "#/components/parameters/cluster"
+      responses:
+        "200":
+          description: Storage breakdown for all tenants
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/TenantStorageInfo" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /clusters/{cluster}/storage/{namespace}:
+    get:
+      tags: [Storage]
+      summary: EFS/NFS usage for one tenant
+      operationId: getTenantStorage
+      parameters:
+        - $ref: "#/components/parameters/cluster"
+        - $ref: "#/components/parameters/namespace"
+      responses:
+        "200":
+          description: Storage breakdown for the tenant
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantStorageInfo" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  # ── Logs ──────────────────────────────────────────────────────────────────
+
+  /clusters/{cluster}/tenants/{namespace}/pods/{pod}/logs:
+    get:
+      tags: [Logs]
+      summary: Fetch recent pod logs (batch)
+      operationId: getPodLogs
+      description: Returns the most recent log lines for a pod from OpenSearch.
+      parameters:
+        - $ref: "#/components/parameters/cluster"
+        - $ref: "#/components/parameters/namespace"
+        - $ref: "#/components/parameters/pod"
+        - name: container
+          in: query
+          required: false
+          description: Filter to a specific container name
+          schema: { type: string }
+          example: app
+        - name: lines
+          in: query
+          required: false
+          description: Number of log lines to return (1–5000)
+          schema: { type: integer, default: 100, minimum: 1, maximum: 5000 }
+      responses:
+        "200":
+          description: Log entries (oldest first)
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/LogEntry" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /clusters/{cluster}/tenants/{namespace}/pods/{pod}/logs/stream:
+    get:
+      tags: [Logs]
+      summary: Live-stream pod logs via SSE
+      operationId: streamPodLogs
+      description: |
+        **Server-Sent Events (SSE) log stream.**
+
+        - On connect: immediately emits the last `tail` lines so the viewer is not blank.
+        - Then: emits only **new** lines as they arrive (polls OpenSearch every 2 s).
+        - Heartbeat: sends `event: ping` every 15 s to keep proxies alive.
+        - Disconnect: stop streaming by closing the connection.
+
+        **Browser example:**
+        ```js
+        const es = new EventSource('/clusters/ainext-cluster1/tenants/tenant-alpha/pods/frontend-6d8f9-x2kp/logs/stream');
+        es.addEventListener('log',  e => console.log(JSON.parse(e.data)));
+        es.addEventListener('ping', () => {});   // keepalive
+        ```
+
+        **curl example:**
+        ```bash
+        curl -N "http://localhost:8000/clusters/ainext-cluster1/tenants/tenant-alpha/pods/frontend-6d8f9-x2kp/logs/stream"
+        ```
+      parameters:
+        - $ref: "#/components/parameters/cluster"
+        - $ref: "#/components/parameters/namespace"
+        - $ref: "#/components/parameters/pod"
+        - name: container
+          in: query
+          required: false
+          schema: { type: string }
+        - name: tail
+          in: query
+          required: false
+          description: Lines to send immediately on connect (0–500)
+          schema: { type: integer, default: 50, minimum: 0, maximum: 500 }
+      responses:
+        "200":
+          description: |
+            SSE stream. Each event has:
+            - `event: log` with `data:` = JSON-encoded LogEntry
+            - `event: ping` with empty data (heartbeat)
+          content:
+            text/event-stream:
+              schema:
+                type: string
+              example: |
+                event: log
+                data: {"timestamp":"2026-04-25T10:00:01Z","pod":"frontend-6d8f9-x2kp","namespace":"tenant-alpha","cluster":"ainext-cluster1","container":"app","message":"GET /api/v1/health 200 OK  2ms","level":"INFO"}
+
+                event: ping
+                data:
+
+# ─── Components ───────────────────────────────────────────────────────────────
+
+components:
+
+  parameters:
+    cluster:
+      name: cluster
+      in: path
+      required: true
+      description: Cluster name as registered in clusters.yaml
+      schema: { type: string }
+      example: ainext-cluster1
+
+    namespace:
+      name: namespace
+      in: path
+      required: true
+      description: Kubernetes namespace (equals tenant name)
+      schema: { type: string }
+      example: tenant-alpha
+
+    pod:
+      name: pod
+      in: path
+      required: true
+      description: Pod name
+      schema: { type: string }
+      example: frontend-6d8f9-x2kp
+
+  responses:
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              detail: { type: string }
+            example:
+              detail: "Cluster 'unknown-cluster' is not registered in clusters.yaml"
+
+  schemas:
+
+    # ── Sub-objects ──────────────────────────────────────────────────────────
+
+    ResourceRequirements:
+      type: object
+      description: CPU and memory resource requests / limits as declared in the pod spec
+      properties:
+        cpu_request_millicores:  { type: number, nullable: true, example: 250 }
+        cpu_limit_millicores:    { type: number, nullable: true, example: 500 }
+        memory_request_bytes:    { type: number, nullable: true, example: 268435456 }
+        memory_limit_bytes:      { type: number, nullable: true, example: 536870912 }
+
+    ResourceUtilization:
+      type: object
+      description: Actual runtime resource usage collected from Prometheus
+      properties:
+        cpu_utilization_percent:    { type: number, nullable: true, example: 38.4 }
+        memory_utilization_percent: { type: number, nullable: true, example: 51.2 }
+        cpu_used_millicores:        { type: number, nullable: true, example: 192.0 }
+        memory_used_bytes:          { type: number, nullable: true, example: 274877906 }
+
+    ContainerInfo:
+      type: object
+      properties:
+        name:          { type: string, example: app }
+        image:         { type: string, example: "nginx:1.25" }
+        resources:     { $ref: "#/components/schemas/ResourceRequirements" }
+        utilization:
+          allOf: [{ $ref: "#/components/schemas/ResourceUtilization" }]
+          nullable: true
+        ready:         { type: boolean, example: true }
+        restart_count: { type: integer, example: 0 }
+
+    NodeCondition:
+      type: object
+      properties:
+        type:            { type: string, example: Ready }
+        status:          { type: string, example: "True" }
+        message:         { type: string, nullable: true }
+        last_transition: { type: string, format: date-time, nullable: true }
+
+    PVCInfo:
+      type: object
+      description: Persistent Volume Claim with storage metrics
+      properties:
+        name:                { type: string, example: alpha-data-pvc }
+        namespace:           { type: string, example: tenant-alpha }
+        cluster:             { type: string, example: ainext-cluster1 }
+        storage_class:       { type: string, example: efs-sc }
+        storage_type:
+          type: string
+          enum: [EFS, NFS, Other]
+          example: EFS
+        pv_name:             { type: string, nullable: true, example: pv-alpha-data-pvc }
+        capacity_bytes:      { type: number, nullable: true, example: 107374182400 }
+        used_bytes:          { type: number, nullable: true, example: 45097156608 }
+        available_bytes:     { type: number, nullable: true, example: 62277025792 }
+        utilization_percent: { type: number, nullable: true, example: 42.0 }
+
+    # ── Core domain objects ──────────────────────────────────────────────────
+
+    PodInfo:
+      type: object
+      description: Pod with resource configuration and runtime utilization
+      properties:
+        name:              { type: string, example: frontend-6d8f9-x2kp }
+        namespace:         { type: string, example: tenant-alpha }
+        cluster:           { type: string, example: ainext-cluster1 }
+        node_name:         { type: string, nullable: true, example: node-01 }
+        phase:
+          type: string
+          enum: [Running, Pending, Failed, Succeeded, Unknown]
+          example: Running
+        containers:
+          type: array
+          items: { $ref: "#/components/schemas/ContainerInfo" }
+        labels:
+          type: object
+          additionalProperties: { type: string }
+          example: { app: frontend, tenant: tenant-alpha }
+        resources:   { $ref: "#/components/schemas/ResourceRequirements" }
+        utilization:
+          allOf: [{ $ref: "#/components/schemas/ResourceUtilization" }]
+          nullable: true
+        owner_kind:        { type: string, nullable: true, example: Deployment }
+        owner_name:        { type: string, nullable: true, example: frontend }
+        replica_count:     { type: integer, nullable: true, example: 3 }
+        ready_replica_count: { type: integer, nullable: true, example: 3 }
+        created_at:        { type: string, format: date-time, nullable: true }
+        collected_at:      { type: string, format: date-time }
+
+    NodeInfo:
+      type: object
+      description: Kubernetes node with capacity, utilization, and scheduled pods
+      properties:
+        name:        { type: string, example: node-01 }
+        cluster:     { type: string, example: ainext-cluster1 }
+        status:      { type: string, enum: [Ready, NotReady, Unknown], example: Ready }
+        roles:
+          type: array
+          items: { type: string }
+          example: [worker]
+        capacity:    { $ref: "#/components/schemas/ResourceRequirements" }
+        allocatable: { $ref: "#/components/schemas/ResourceRequirements" }
+        utilization:
+          allOf: [{ $ref: "#/components/schemas/ResourceUtilization" }]
+          nullable: true
+        pods:
+          type: array
+          items: { $ref: "#/components/schemas/PodInfo" }
+        pod_count:   { type: integer, example: 6 }
+        conditions:
+          type: array
+          items: { $ref: "#/components/schemas/NodeCondition" }
+        labels:
+          type: object
+          additionalProperties: { type: string }
+        collected_at: { type: string, format: date-time }
+
+    TenantStorageInfo:
+      type: object
+      description: EFS/NFS storage breakdown for one tenant namespace
+      properties:
+        namespace:               { type: string, example: tenant-alpha }
+        cluster:                 { type: string, example: ainext-cluster1 }
+        pvcs:
+          type: array
+          items: { $ref: "#/components/schemas/PVCInfo" }
+        total_capacity_bytes:    { type: number, example: 161061273600 }
+        total_used_bytes:        { type: number, example: 60129542144 }
+        total_utilization_percent: { type: number, nullable: true, example: 37.3 }
+        collected_at:            { type: string, format: date-time }
+
+    TenantInfo:
+      type: object
+      description: Tenant (namespace) with pods, aggregated metrics, and storage
+      properties:
+        name:              { type: string, example: tenant-alpha }
+        namespace:         { type: string, example: tenant-alpha }
+        cluster:           { type: string, example: ainext-cluster1 }
+        pods:
+          type: array
+          items: { $ref: "#/components/schemas/PodInfo" }
+        pod_count:         { type: integer, example: 6 }
+        running_pod_count: { type: integer, example: 6 }
+        total_resources:   { $ref: "#/components/schemas/ResourceRequirements" }
+        avg_utilization:
+          allOf: [{ $ref: "#/components/schemas/ResourceUtilization" }]
+          nullable: true
+        total_utilization:
+          allOf: [{ $ref: "#/components/schemas/ResourceUtilization" }]
+          nullable: true
+        storage:
+          allOf: [{ $ref: "#/components/schemas/TenantStorageInfo" }]
+          nullable: true
+        collected_at: { type: string, format: date-time }
+
+    ClusterSummary:
+      type: object
+      description: High-level cluster metrics
+      properties:
+        tenant_count:                    { type: integer, example: 3 }
+        node_count:                      { type: integer, example: 3 }
+        total_pod_count:                 { type: integer, example: 15 }
+        total_running_pod_count:         { type: integer, example: 15 }
+        cluster_cpu_utilization_percent: { type: number, nullable: true, example: 52.4 }
+        cluster_memory_utilization_percent: { type: number, nullable: true, example: 63.8 }
+
+    ClusterInfo:
+      type: object
+      description: Full cluster snapshot with tenants, nodes, and summary
+      properties:
+        name:         { type: string, example: ainext-cluster1 }
+        display_name: { type: string, example: "AiNext Cluster 1 (us-east-1)" }
+        api_server:   { type: string, example: "https://ainext-cluster1.example.com:6443" }
+        labels:
+          type: object
+          additionalProperties: { type: string }
+          example: { environment: production, region: us-east-1 }
+        tenants:
+          type: array
+          items: { $ref: "#/components/schemas/TenantInfo" }
+        nodes:
+          type: array
+          items: { $ref: "#/components/schemas/NodeInfo" }
+        summary: { $ref: "#/components/schemas/ClusterSummary" }
+        collected_at: { type: string, format: date-time }
+
+    LogEntry:
+      type: object
+      description: Single log line from a pod container
+      properties:
+        timestamp: { type: string, format: date-time, example: "2026-04-25T10:00:01Z" }
+        pod:       { type: string, example: frontend-6d8f9-x2kp }
+        namespace: { type: string, example: tenant-alpha }
+        cluster:   { type: string, example: ainext-cluster1 }
+        container: { type: string, example: app }
+        message:   { type: string, example: "GET /api/v1/health 200 OK  2ms" }
+        level:     { type: string, nullable: true, enum: [DEBUG, INFO, WARN, ERROR], example: INFO }
+        trace_id:  { type: string, nullable: true, example: "7f3a9b2c" }
+        labels:
+          type: object
+          additionalProperties: { type: string }

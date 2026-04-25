@@ -1,0 +1,81 @@
+version: "1.0"
+kind: TenantMonitoringSpec
+description: >
+  Specification for tenant-level monitoring. One Kubernetes namespace equals
+  one tenant. Aggregates pod metrics across the namespace and tracks storage
+  consumption from shared EFS/NFS volumes.
+
+definition:
+  mapping: "one_namespace_per_tenant"
+  description: >
+    Each Kubernetes namespace is treated as a single tenant boundary.
+    All pods, PVCs, and resource quotas within a namespace are attributed
+    to that tenant.
+
+# ─── Pod aggregations across the namespace ────────────────────────────────────
+aggregations:
+  - name: pod_count
+    description: "Total number of pods (all phases)"
+    aggregate: count
+    from: pods
+
+  - name: running_pod_count
+    description: "Number of pods in Running phase"
+    aggregate: count
+    from: pods
+    filter: "status.phase == Running"
+
+  - name: total_cpu_request_millicores
+    description: "Sum of CPU requests for all pods in namespace"
+    aggregate: sum
+    from: pods.resources.cpu_request_millicores
+
+  - name: total_cpu_limit_millicores
+    description: "Sum of CPU limits for all pods in namespace"
+    aggregate: sum
+    from: pods.resources.cpu_limit_millicores
+
+  - name: total_memory_request_bytes
+    description: "Sum of memory requests for all pods"
+    aggregate: sum
+    from: pods.resources.memory_request_bytes
+
+  - name: total_memory_limit_bytes
+    description: "Sum of memory limits for all pods"
+    aggregate: sum
+    from: pods.resources.memory_limit_bytes
+
+  - name: avg_cpu_utilization_percent
+    description: "Average CPU utilization across all running pods"
+    aggregate: avg
+    from: pods.utilization.cpu_utilization_percent
+    filter: "status.phase == Running"
+
+  - name: avg_memory_utilization_percent
+    description: "Average memory utilization across all running pods"
+    aggregate: avg
+    from: pods.utilization.memory_utilization_percent
+    filter: "status.phase == Running"
+
+  - name: total_cpu_used_millicores
+    description: "Actual total CPU usage in millicores"
+    aggregate: sum
+    from: pods.utilization.cpu_used_millicores
+
+  - name: total_memory_used_bytes
+    description: "Actual total memory usage in bytes"
+    aggregate: sum
+    from: pods.utilization.memory_used_bytes
+
+# ─── Pod details ─────────────────────────────────────────────────────────────
+pods:
+  spec_ref: "pod_spec.yaml"
+  include_all: true
+  sort_by: name
+
+# ─── Storage ─────────────────────────────────────────────────────────────────
+storage:
+  enabled: true
+  spec_ref: "storage_spec.yaml"
+  include_pvc_list: true
+  show_utilization_percent: true

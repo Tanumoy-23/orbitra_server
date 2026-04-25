@@ -1,0 +1,48 @@
+# ─── Monitored Cluster Registry ─────────────────────────────────────────────
+# Add one entry per ainext Kubernetes cluster you want to observe.
+# Supports ${ENV_VAR} substitution in all string fields.
+
+clusters:
+  - name: "ainext-cluster1"
+    display_name: "AiNext Cluster 1 (us-east-1)"
+    api_server: "${CLUSTER1_API_SERVER}"          # e.g. https://1.2.3.4:6443
+    kubeconfig_path: "/etc/kubeconfig/cluster1.yaml"
+    context: "ainext-cluster1"                    # kubectl context name
+    prometheus_url: "${CLUSTER1_PROMETHEUS_URL}"  # e.g. http://prometheus:9090
+    labels:
+      environment: "production"
+      region: "us-east-1"
+    # Explicit tenant list — overrides auto-discovery from cluster_spec.
+    # Leave empty ([]) to auto-discover via namespace listing.
+    tenant_namespaces:
+      - "tenant-alpha"
+      - "tenant-beta"
+      - "tenant-gamma"
+    # NFS/EFS storage classes to track for this cluster.
+    storage_classes:
+      - "efs-sc"
+      - "nfs-sc"
+
+  - name: "ainext-cluster2"
+    display_name: "AiNext Cluster 2 (us-west-2)"
+    api_server: "${CLUSTER2_API_SERVER}"
+    kubeconfig_path: "/etc/kubeconfig/cluster2.yaml"
+    context: "ainext-cluster2"
+    prometheus_url: "${CLUSTER2_PROMETHEUS_URL}"
+    labels:
+      environment: "production"
+      region: "us-west-2"
+    tenant_namespaces: []   # auto-discover
+    storage_classes:
+      - "efs-sc"
+
+# ─── Example entry (copy and fill in) ────────────────────────────────────────
+# - name: "ainext-cluster-N"
+#   display_name: "AiNext Cluster N"
+#   api_server: "https://..."
+#   kubeconfig_path: "/etc/kubeconfig/clusterN.yaml"
+#   context: "ainext-clusterN"
+#   prometheus_url: "http://prometheus.monitoring:9090"
+#   labels: {}
+#   tenant_namespaces: []
+#   storage_classes: []
